@@ -1,0 +1,8 @@
+{
+  "name": "timak-mods",
+  "owner": { "name": "Timak" },
+  "description": "Timak's own Claude Code mods",
+  "plugins": [
+    { "name": "auto-resume", "source": "./plugins/auto-resume", "description": "When a chat stops at the usage limit, carry on by itself once the limit resets.", "version": "0.1.0" }
+  ]
+}

@@ -1,0 +1,1 @@
+{ "name": "auto-resume", "version": "0.1.0", "description": "When a Claude Code chat stops at the usage limit, carry on by itself once the limit resets.", "author": { "name": "Timak" }, "license": "MIT", "types": "./types/index.d.ts" }
