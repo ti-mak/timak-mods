@@ -12,7 +12,7 @@ const BAND = {
 
 const up: Transfer = {
   pid: 7, direction: 'up', name: 'ScoutAI-v3.8.2-mac-intel.zip', place: 'ti-mak/scoutai', index: 2, count: 3,
-  done: 25_000_000, size: 50_000_000, speed: 100_000, phase: 'moving',
+  done: 25_000_000, size: 50_000_000, speed: 100_000, phase: 'moving', root: 0,
 }
 const down: Transfer = { ...up, direction: 'down', name: 'big.iso', place: 'example.com', index: 1, count: 1 }
 
@@ -67,18 +67,22 @@ const follow = async ($: never, on: never, run: Run) => {
   const hook = on as any
   const clock = mock.clock(hook)
   const asked: string[] = []
+  const acts: string[][] = []
+  const told: string[] = []
   hook('ui.render', (_: unknown, e: unknown, next: (e: unknown) => unknown) => next(e)) // the engine's own empty band
   hook('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   hook('process.run', (_: unknown, e: { argv: string[] }) => {
     const script = e.argv[2] ?? ''
     let stdout = ''
-    if (script.includes('nettop')) stdout = run.list
+    if (script.includes('kill -STOP')) { acts.push(e.argv.slice(4)); stdout = 'ok\n' }
+    else if (script.includes('nettop')) stdout = run.list
     else if (script.includes('lsof')) stdout = run.files ?? ''
     else if (script.includes('/bin/ls')) stdout = run.beside ?? ''
     else if (script.includes('stat -f')) stdout = run.onDisk ?? ''
     else if (script.includes('curl -sIL')) { asked.push(e.argv[4] ?? ''); stdout = run.site ?? '' }
     return { value: { exitCode: 0, stdout, stderr: '' } }
   })
+  hook('session.append', (_: unknown, e: any, next: (e: unknown) => unknown) => { told.push(e.message.content[0].text); return next(e) })
   await engine.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const text = async () => {
     const ui = await engine.ui.mount(BAND)
@@ -86,7 +90,7 @@ const follow = async ($: never, on: never, run: Run) => {
     await ui.unmount()
     return found as string
   }
-  return { clock, text, asked }
+  return { clock, text, asked, acts, told }
 }
 
 test('it follows a release upload from the first byte to the end, then clears away', async ($, on) => {
@@ -96,7 +100,7 @@ test('it follows a release upload from the first byte to the end, then clears aw
     beside: 'ScoutAI-v3.8.1-mac-intel.zip\nScoutAI-v3.8.2-mac-apple-silicon.zip\nScoutAI-v3.8.2-mac-intel.zip\nnotes.md\n',
   }
   const { clock, text } = await follow($ as never, on as never, run)
-  const sent = (n: number) => `7\t1\t0\t${n}\tgh release upload v3.8.2 dist/ScoutAI-v3.8.2-mac-intel.zip -R ti-mak/scoutai --clobber\n`
+  const sent = (n: number) => `7\t1\t0\t${n}\tS\t5\tgh release upload v3.8.2 dist/ScoutAI-v3.8.2-mac-intel.zip -R ti-mak/scoutai --clobber\n`
   await clock.advance(1500)
   expect(await text()).toBe('')
   for (const n of [0, 600_000, 10_300_000, 20_600_000]) { run.list = sent(n); await clock.advance(1500) }
@@ -115,7 +119,7 @@ test('it follows a download, asks for its size once, and says when it was cut sh
   const run: Run = { list: '', site: '40000000\n' }
   const { clock, text, asked } = await follow($ as never, on as never, run)
   for (const n of [1_000_000, 10_000_000, 20_000_000]) {
-    run.list = `8\t1\t${n * 1.03}\t900\tcurl -fsSLo big.iso https://example.com/big.iso\n`
+    run.list = `8\t1\t${n * 1.03}\t900\tS\t5\tcurl -fsSLo big.iso https://example.com/big.iso\n`
     run.files = `w\t${n}\t/x/big.iso\n`
     await clock.advance(1500)
   }
@@ -130,12 +134,80 @@ test('it follows a download, asks for its size once, and says when it was cut sh
 test('a tool and its helpers are one bar; small requests and idle commands show nothing', async ($, on) => {
   const run: Run = { list: '' }
   const { clock, text } = await follow($ as never, on as never, run)
-  run.list = '9\t1\t40000\t900\tcurl -s https://api.example.com/x\n'
+  run.list = '9\t1\t40000\t900\tS\t5\tcurl -s https://api.example.com/x\n'
   await clock.advance(1500)
   expect(await text()).toBe('')
-  const clone = (n: number) => `10\t1\t0\t0\tgit clone https://github.com/a/b\n11\t10\t0\t0\tgit remote-https origin\n12\t11\t${n}\t5000\tgit-remote-https origin https://github.com/a/b\n`
+  const clone = (n: number) => `10\t1\t0\t0\tS\t5\tgit clone https://github.com/a/b\n11\t10\t0\t0\tS\t5\tgit remote-https origin\n12\t11\t${n}\t5000\tS\t5\tgit-remote-https origin https://github.com/a/b\n`
   for (const n of [1_030_000, 5_150_000]) { run.list = clone(n); await clock.advance(1500) }
   expect(await text()).toMatch(/^Downloading git clone from github\.com.*5\.0 MB so far/)
   await clock.advance(15000)
   expect(await text()).toBe('')
+})
+
+test('the buttons pause, resume, cancel after asking, and tell Claude', async ($, on) => {
+  const engine = $ as any
+  const run: Run = { list: '', files: 'r\t50000000\t/x/a-v1.0.zip\n', beside: 'a-v1.0.zip\n' }
+  const { clock, text, acts, told } = await follow($ as never, on as never, run)
+  const args = 'gh release upload v1 a-v1.0.zip -R me/app'
+  const sent = (state: string, root = 5) => `7\t6\t0\t10300000\t${state}\t${root}\t${args}\n`
+  const press = async (key: string) => {
+    const ui = await engine.ui.mount(BAND)
+    await ui.press({ key })
+    await ui.unmount()
+  }
+  const has = async (key: string) => {
+    const ui = await engine.ui.mount(BAND)
+    const found = await ui.find({ type: 'Button', key })
+    await ui.unmount()
+    return Boolean(found)
+  }
+  run.list = sent('S')
+  await clock.advance(3000)
+  expect(await has('pause-7')).toBe(true)
+
+  run.list = sent('T')
+  await press('pause-7')
+  expect(acts[0]).toEqual(['pause', '7', args, '0'])
+  expect(await text()).toMatch(/^Paused: a-v1\.0\.zip.*paused$/)
+  await clock.advance(60000) // however long it stays paused, its bar stays
+  expect(await text()).toMatch(/^Paused: /)
+  run.list = sent('S')
+  await press('pause-7')
+  expect(acts[1]).toEqual(['resume', '7', args, '0'])
+  expect(await text()).toMatch(/^Uploading /)
+
+  await press('cancel-7')
+  expect(acts.length).toBe(2) // only asked so far
+  await press('no-7')
+  expect(await has('cancel-7')).toBe(true)
+  await press('cancel-7')
+  run.list = ''
+  await press('yes-7')
+  expect(acts[2]).toEqual(['end', '7', args, '0'])
+  expect(told.length).toBe(1)
+  expect(told[0]).toMatch(/pressed Cancel.*upload of a-v1\.0\.zip.*Do not start that upload again/)
+  expect(await text()).toBe('Upload cancelled: a-v1.0.zip, 10.0 MB of 50.0 MB')
+})
+
+test('Stop all ends the whole command, and is offered only for a command Claude runs', async ($, on) => {
+  const engine = $ as any
+  const run: Run = { list: '', files: 'r\t50000000\t/x/a-v1.0.zip\n', beside: 'a-v1.0.zip\n' }
+  const { clock, acts, told } = await follow($ as never, on as never, run)
+  const sent = (root: number) => `7\t6\t0\t10300000\tS\t${root}\tgh release upload v1 a-v1.0.zip\n`
+  run.list = sent(0)
+  await clock.advance(3000)
+  let ui = await engine.ui.mount(BAND)
+  expect(await ui.find({ type: 'Button', key: 'stop-7' })).toBe(undefined)
+  await ui.unmount()
+  run.list = sent(0).replace('7\t', '8\t').replace('S\t0', 'S\t5')
+  await clock.advance(3000)
+  ui = await engine.ui.mount(BAND)
+  await ui.press({ key: 'stop-8' })
+  await ui.unmount()
+  ui = await engine.ui.mount(BAND)
+  await ui.press({ key: 'yes-8' })
+  await ui.unmount()
+  expect(acts[0]?.slice(0, 2)).toEqual(['end', '8'])
+  expect(acts[0]?.[3]).toBe('5')
+  expect(told[0]).toMatch(/pressed Stop all/)
 })
