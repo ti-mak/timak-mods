@@ -4,6 +4,6 @@
   "description": "Timak's own Claude Code mods",
   "plugins": [
     { "name": "auto-resume", "source": "./plugins/auto-resume", "description": "When a chat stops at the usage limit, carry on by itself once the limit resets.", "version": "0.1.0" },
-    { "name": "upload-progress", "source": "./plugins/upload-progress", "description": "A live progress bar above the prompt while files upload to a GitHub release (macOS).", "version": "0.1.0" }
+    { "name": "upload-progress", "source": "./plugins/upload-progress", "description": "A live progress bar above the prompt while a command Claude runs uploads or downloads something (macOS).", "version": "0.2.0" }
   ]
 }
