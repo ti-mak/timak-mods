@@ -4,6 +4,14 @@ Shows a live progress bar above the message box in Claude Code while a command C
 
 Install: `claude plugin install upload-progress@timak-mods --scope user` (see the repo's README)
 
+## The buttons
+
+- **Pause** freezes the transfer and **Resume** lets it carry on from the same point. After a long pause (several minutes) the site at the other end may drop the connection, and a command with a time limit still runs out of time.
+- **Cancel** ends that one transfer. A command with more to do goes on to the next file, or tries again if it was written to.
+- **Stop all** ends the whole command Claude is running, with everything it still had to do. It is there only for commands Claude started.
+
+Cancel and Stop all ask once more first. Claude is told that you did it on purpose, so it does not start the transfer again.
+
 ## What it covers
 
 - Anything a command run by Claude sends or receives: `curl`, `wget`, `git clone`/`pull`/`push`, `npm`, `pip` and `brew` installs, `gh` downloads, `rsync`, `scp`, and scripts of your own.
@@ -17,6 +25,6 @@ It does not see files moved by the Claude app itself (attachments, connectors su
 
 Every 1.5 seconds the mod asks macOS how many bytes each command has moved (`nettop`) and which file it has open (`lsof`). Network overhead is about 3% on top of the file, so some figures are estimates, held at 99% until the command itself finishes.
 
-To learn the full size of a download it asks the same site once, or GitHub through `gh`. It does not ask when the command carries a sign-in, a header or anything else private. Nothing else is sent anywhere, nothing is saved, and only a file name, site, repo or program name is ever shown, never the rest of a command.
+To learn the full size of a download it asks the same site once, or GitHub through `gh`. It does not ask when the command carries a sign-in, a header or anything else private. The buttons use the signals every program obeys (STOP, CONT, TERM), after checking that the process is still the same one. Nothing else is sent anywhere, nothing is saved, and only a file name, site, repo or program name is ever shown, never the rest of a command.
 
 macOS only. Elsewhere it shows nothing.

@@ -1,12 +1,14 @@
 // A progress bar above the prompt for everything a command run by Claude uploads or downloads, and for every
 // `gh release upload` on this Mac, whoever started it. Most tools say nothing to Claude while they work, so
-// macOS is asked how many bytes each process has moved (nettop) and which files it has open (lsof).
+// macOS is asked how many bytes each process has moved (nettop) and which files it has open (lsof). The
+// buttons under a bar use signals every program obeys: STOP freezes it, CONT lets it go on, TERM ends it.
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Transfer } from '../types'
+import type { Asking, Transfer } from '../types'
 
 const transfers = atom({ plugin: 'upload-progress', key: 'transfers' } as const, [])
+const asking = atom({ plugin: 'upload-progress', key: 'asking' } as const, null as Asking)
 
 const POLL_MS = 1500
 const KEEP_FINISHED_MS = 20000
@@ -18,22 +20,41 @@ const SHOW_OTHER_FROM = 3_000_000 // the same for programs this file does not kn
 const MOST_BARS = 4
 
 // Every process under a command Claude runs (its shells start from ~/.claude/shell-snapshots), every gh
-// release upload, and the pids given: pid, parent, bytes in, bytes out, command line. -t external leaves out
+// release upload, and the pids given: pid, parent, bytes in, bytes out, state (T: frozen), the shell Claude
+// runs the whole command in (0: none), command line. -t external leaves out
 // traffic inside this Mac, such as a local web server's.
-const LIST = `{ /usr/bin/nettop -P -n -L1 -x -t external -J bytes_in,bytes_out 2>/dev/null | /usr/bin/awk -F, 'NR>1{p=$1; sub(/.*\\./,"",p); print "N", p, $(NF-2), $(NF-1)}'; /bin/ps -axww -o pid=,ppid=,args=; } | /usr/bin/awk -v keep=" $* " '
+const LIST = `{ /usr/bin/nettop -P -n -L1 -x -t external -J bytes_in,bytes_out 2>/dev/null | /usr/bin/awk -F, 'NR>1{p=$1; sub(/.*\\./,"",p); print "N", p, $(NF-2), $(NF-1)}'; /bin/ps -axww -o pid=,ppid=,state=,args=; } | /usr/bin/awk -v keep=" $* " '
 $1=="N" {i[$2]=$3; o[$2]=$4; next}
-/^ *[0-9]+ +[0-9]+ +[^ ]/ {
-  p=$1; up[p]=$2; a=$0; sub(/^ *[0-9]+ +[0-9]+ +/,"",a); gsub(/\\t/," ",a); args[p]=substr(a,1,1500)
+/^ *[0-9]+ +[0-9]+ +[^ ]+ +[^ ]/ {
+  p=$1; up[p]=$2; st[p]=substr($3,1,1); a=$0; sub(/^ *[0-9]+ +[0-9]+ +[^ ]+ +/,"",a); gsub(/\\t/," ",a); args[p]=substr(a,1,1500)
   if (a ~ /^([^ ]*\\/)?(zsh|bash|sh) .*\\.claude\\/shell-snapshots\\//) shell[p]=1
   else if (a ~ /^([^ ]*\\/)?gh release (upload|create) / || index(keep," " p " ")) mine[p]=1
 }
 END {
-  for (p in up) { if (shell[p]) continue; q=p; n=0; while (q>1 && n++<40) { if (shell[q] || mine[q]) { print p "\\t" up[p] "\\t" i[p]+0 "\\t" o[p]+0 "\\t" args[p]; break } q=up[q] } }
+  for (p in up) { if (shell[p]) continue; q=p; n=0; ok=0; root=0; while (q>1 && n++<40) { if (mine[q]) ok=1; if (shell[q] && !shell[up[q]]) { ok=1; root=q; break } q=up[q] } if (ok) print p "\\t" up[p] "\\t" i[p]+0 "\\t" o[p]+0 "\\t" st[p] "\\t" root "\\t" args[p] }
 }'`
 
 // The regular files these processes have open: access (r, w, u), size, path. -nP: without it lsof looks up
 // the name of every address, which took 24 seconds.
 const FILES = `/usr/sbin/lsof -nPw -a -p "$1" -d 3-60 -F atsn 2>/dev/null | /usr/bin/awk '/^f/{a="";t="";s=0} /^a/{a=substr($0,2)} /^t/{t=$0} /^s/{s=substr($0,2)} /^n/{if(t=="tREG")print a"\\t"s"\\t"substr($0,2)}'`
+// Signals a process and everything under it: $1 pause, resume or end; $2 the process; $3 its command line as
+// last seen, so that a number macOS has since given to another program is left alone; $4 the shell to end
+// instead, with all it runs. Prints ok, gone, or refused.
+const ACT = `t=$2
+a=$(/bin/ps -ww -o args= -p "$2" 2>/dev/null | /usr/bin/awk 'NR==1{gsub(/\\t/," "); print substr($0,1,1500)}')
+[ -n "$a" ] && [ "$a" = "$3" ] || { echo gone; exit 0; }
+if [ "\${4:-0}" -gt 1 ]; then
+  t=$4
+  /bin/ps -ww -o args= -p "$t" | /usr/bin/grep -q '\\.claude/shell-snapshots/' || { echo gone; exit 0; }
+fi
+pids=$(/bin/ps -ax -o pid=,ppid= | /usr/bin/awk -v t="$t" '{up[$1]=$2} END{print t; for(p in up){q=up[p];n=0;while(q>1&&n++<40){if(q==t){print p;break}q=up[q]}}}')
+case "$1" in
+  pause) kill -STOP $pids 2>/dev/null ;;
+  resume) kill -CONT $pids 2>/dev/null ;;
+  end) kill -TERM $pids 2>/dev/null; r=$?; kill -CONT $pids 2>/dev/null; n=0
+    while kill -0 $pids 2>/dev/null && [ $n -lt 10 ]; do sleep 0.2; n=$((n+1)); done
+    for p in $pids; do kill -0 $p 2>/dev/null && kill -KILL $p 2>/dev/null; done; [ $r = 0 ] ;;
+esac && echo ok || echo refused`
 const BESIDE = `/bin/ls "$(/usr/bin/dirname "$1")"`
 const SIZE_OF = `/usr/bin/stat -f %z "$1" 2>/dev/null`
 // Asks the site being downloaded from how big the file is, without fetching it.
@@ -113,9 +134,12 @@ export function describe(args: string): Command {
   return { name: program || 'a command', place: '', isOneFile: false, isKnown: false }
 }
 
-type Process = { pid: number; parent: number; bytesIn: number; bytesOut: number; args: string }
+type Process = { pid: number; parent: number; bytesIn: number; bytesOut: number; state: string; root: number; args: string }
 type Tracked = {
   command: Command
+  /** The command line, to know the process again before a signal is sent. Never shown. */
+  args: string
+  isCancelled: boolean
   transfer: Transfer
   pids: number[]
   /** Last counts by process: a closed connection can make them fall, so only rises are added up. */
@@ -131,10 +155,12 @@ type Tracked = {
 export const register: Register = on => {
   const tracked = new Map<number, Tracked>()
   let isPolling = false
+  let refresh = async () => {}
 
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     await update($, transfers, () => []) // nothing left over from before a reload
+    await update($, asking, () => null)
 
     const sh = async (script: string, ...args: string[]) => (await $.process.run(['/bin/sh', '-c', script, 'sh', ...args])).stdout
     const lines = (text: string) => text.split('\n').filter(Boolean)
@@ -142,8 +168,8 @@ export const register: Register = on => {
     const list = async () => {
       const found = new Map<number, Process>()
       for (const line of lines(await sh(LIST, ...[...tracked.values()].filter(t => t.endedAt === null).map(t => String(t.transfer.pid))))) {
-        const [pid, parent, bytesIn, bytesOut, args = ''] = line.split('\t')
-        found.set(Number(pid), { pid: Number(pid), parent: Number(parent), bytesIn: Number(bytesIn), bytesOut: Number(bytesOut), args })
+        const [pid, parent, bytesIn, bytesOut, state = '', root, args = ''] = line.split('\t')
+        found.set(Number(pid), { pid: Number(pid), parent: Number(parent), bytesIn: Number(bytesIn), bytesOut: Number(bytesOut), state, root: Number(root), args })
       }
       return found
     }
@@ -195,6 +221,7 @@ export const register: Register = on => {
     const finish = async (t: Tracked, now: number) => {
       t.endedAt = now
       const x = t.transfer
+      if (t.isCancelled) { t.transfer = { ...x, speed: 0, phase: 'cancelled' }; return }
       const onDisk = x.direction === 'down' && t.path ? Number((await sh(SIZE_OF, t.path)).trim()) || 0 : 0
       const done = Math.max(x.done, onDisk)
       const isWhole = !x.size || done >= x.size || (!onDisk && done + x.speed * 3 >= x.size * 0.99)
@@ -233,8 +260,8 @@ export const register: Register = on => {
           if (!t) {
             if (!command.isRelease && !members.some(m => m.bytesIn + m.bytesOut > 0)) continue
             t = {
-              command, pids: [], last: new Map(), moved: [0, 0], path: '', sizes: null, samples: [], movedAt: now, endedAt: null,
-              transfer: { pid, direction: command.direction ?? 'down', name: command.name, place: command.place, index: 1, count: 1, done: 0, size: 0, speed: 0, phase: 'moving' },
+              command, args: processes.get(pid)?.args ?? '', isCancelled: false, pids: [], last: new Map(), moved: [0, 0], path: '', sizes: null, samples: [], movedAt: now, endedAt: null,
+              transfer: { pid, direction: command.direction ?? 'down', name: command.name, place: command.place, index: 1, count: 1, done: 0, size: 0, speed: 0, phase: 'moving', root: processes.get(pid)?.root ?? 0 },
             }
             tracked.set(pid, t)
           }
@@ -246,13 +273,16 @@ export const register: Register = on => {
             t.last.set(m.pid, [m.bytesIn, m.bytesOut])
           }
           const total = t.moved[0] + t.moved[1]
-          if (total - before > 20_000) t.movedAt = now
+          const isPaused = processes.get(pid)?.state === 'T'
+          t.transfer = { ...t.transfer, phase: isPaused ? 'paused' : 'moving' }
+          if (total - before > 20_000 || isPaused) t.movedAt = now
           if (!command.isRelease && total < SHOW_FROM) continue // too little yet to look any closer
           if (!t.sizes) void askSizes(t)
           const name = t.transfer.name
           await measure(t)
           if (t.transfer.name !== name) t.samples = []
           const done = t.transfer.done
+          if (isPaused) { t.samples = []; t.transfer = { ...t.transfer, speed: 0 }; continue }
           t.samples = [...t.samples.filter(s => now - s.at <= SPEED_WINDOW_MS), { at: now, done }]
           const oldest = t.samples[0]
           t.transfer = { ...t.transfer, speed: oldest && now - oldest.at >= 1400 ? ((done - oldest.done) * 1000) / (now - oldest.at) : 0 }
@@ -274,15 +304,65 @@ export const register: Register = on => {
       }
     }
 
+    refresh = poll
     await $.clock.every(POLL_MS, poll)
     return started
+  })
+
+  // Nothing stays frozen with nobody left to let it go on.
+  on('session.end', async ($, e, next) => {
+    for (const [pid, t] of tracked) if (t.transfer.phase === 'paused') await $.process.run(['/bin/sh', '-c', ACT, 'sh', 'resume', String(pid), t.args])
+    return next(e)
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const list = await read($, transfers)
     if (e.props.hasSurvey || list.length === 0) return next(e)
-    const { Box, Progress, Text } = $.ui.resolve(e)
+    const { Box, Button, Progress, Text } = $.ui.resolve(e)
     const more = list.length - MOST_BARS
+    const asked = await read($, asking)
+
+    const act = async (t: Transfer, action: 'pause' | 'resume' | 'end', root = 0) => {
+      const { stdout } = await $.process.run(['/bin/sh', '-c', ACT, 'sh', action, String(t.pid), tracked.get(t.pid)?.args ?? '', String(root)])
+      const answer = stdout.trim()
+      if (answer === 'gone') await $.ui.toast(`${t.name} had already ended`)
+      else if (answer !== 'ok') await $.ui.toast(`macOS would not ${action} ${t.name}`)
+      return answer === 'ok'
+    }
+    // Claude sees a cancelled command as a failed one, and would try again. So it is told, with its next step.
+    const tell = (text: string) => $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })
+    const end = async (t: Transfer, what: 'cancel' | 'stop') => {
+      await update($, asking, () => null)
+      const hit = [...tracked.values()].filter(x => x.endedAt === null && (what === 'stop' ? x.transfer.root === t.root : x.transfer.pid === t.pid))
+      for (const x of hit) x.isCancelled = true
+      const doing = t.direction === 'up' ? 'upload' : 'download'
+      await tell(what === 'stop'
+        ? `The user pressed Stop all on the progress bar, which ended the command that was running the ${doing} of ${t.name}, and everything it still had to do. They did this on purpose; it is not a failure. Do not start it again unless they ask.`
+        : `The user pressed Cancel on the progress bar for the ${doing} of ${t.name}. They did this on purpose; it is not a failure. Do not start that ${doing} again unless they ask.`)
+      if (!(await act(t, 'end', what === 'stop' ? t.root : 0))) for (const x of hit) x.isCancelled = false
+      await refresh()
+    }
+    const buttons = (t: Transfer) => {
+      const doing = t.direction === 'up' ? 'upload' : 'download'
+      if (asked?.pid === t.pid) {
+        const { what } = asked
+        return (
+          <Box flexDirection="row" gap={1}>
+            <Text>{what === 'stop' ? 'Stop the whole command, and everything it still has to do?' : `Cancel this ${doing}? It can't be picked up again from here.`}</Text>
+            <Button key={`yes-${t.pid}`} variant="primary" onPress={() => end(t, what)}>{what === 'stop' ? 'Yes, stop all' : 'Yes, cancel'}</Button>
+            <Button key={`no-${t.pid}`} onPress={() => update($, asking, () => null)}>Keep going</Button>
+          </Box>
+        )
+      }
+      const isPaused = t.phase === 'paused'
+      return (
+        <Box flexDirection="row" gap={1}>
+          <Button key={`pause-${t.pid}`} onPress={async () => { await act(t, isPaused ? 'resume' : 'pause'); await refresh() }}>{isPaused ? 'Resume' : 'Pause'}</Button>
+          <Button key={`cancel-${t.pid}`} onPress={() => update($, asking, () => ({ pid: t.pid, what: 'cancel' }))}>Cancel</Button>
+          {t.root > 1 ? <Button key={`stop-${t.pid}`} onPress={() => update($, asking, () => ({ pid: t.pid, what: 'stop' }))}>Stop all</Button> : null}
+        </Box>
+      )
+    }
 
     return (
       <Box flexDirection="column">
@@ -297,18 +377,20 @@ export const register: Register = on => {
               ? <Text color="success">{isUp ? 'Uploaded' : 'Downloaded'} {t.name}{which}{place}</Text>
               : <Text>Ended: {t.name}{place}, {amount} {isUp ? 'uploaded' : 'downloaded'}</Text>
           }
+          if (t.phase === 'cancelled') return <Text>{isUp ? 'Upload' : 'Download'} cancelled: {t.name}{which}, {amount}</Text>
           if (t.phase === 'stopped') return <Text color="warning">{isUp ? 'Upload' : 'Download'} stopped: {t.name}{which}, {amount}</Text>
-          const label = `${isUp ? 'Uploading' : 'Downloading'} ${t.name}${which}${place}`
+          const isPaused = t.phase === 'paused'
+          const label = `${isPaused ? 'Paused:' : isUp ? 'Uploading' : 'Downloading'} ${t.name}${which}${place}`
           const speed = t.speed > 1000 ? `${mb(t.speed)}/s` : ''
-          if (!t.size) return <Box flexDirection="column"><Progress label={label} valueText={[`${amount} so far`, speed].filter(Boolean).join(' · ')} /></Box>
+          if (!t.size) return <Box flexDirection="column"><Progress label={label} valueText={[`${amount} so far`, speed].filter(Boolean).join(' · ')} />{buttons(t)}</Box>
           const done = Math.min(t.done, t.size * 0.99) // never full before the command itself is done
           const detail = [
             `${Math.floor((done / t.size) * 100)}%`,
             `${mb(done)} of ${mb(t.size)}`,
             speed,
-            t.done >= t.size * 0.99 ? 'finishing' : speed ? timeLeft((t.size - done) / t.speed) : '',
+            isPaused ? 'paused' : t.done >= t.size * 0.99 ? 'finishing' : speed ? timeLeft((t.size - done) / t.speed) : '',
           ].filter(Boolean).join(' · ')
-          return <Box flexDirection="column"><Progress label={label} value={done} max={t.size} valueText={detail} /></Box>
+          return <Box flexDirection="column"><Progress label={label} value={done} max={t.size} valueText={detail} />{buttons(t)}</Box>
         })}
         {more > 0 ? <Text dimColor>and {more} more</Text> : null}
       </Box>

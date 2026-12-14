@@ -5,7 +5,7 @@ Small add-ons ("mods") for Claude Code that fix things that kept interrupting my
 | Mod | What it does | Works on |
 | --- | --- | --- |
 | [auto-resume](plugins/auto-resume) | When a chat stops at the usage limit, it carries on by itself once the limit resets | Claude Code chats |
-| [upload-progress](plugins/upload-progress) | Shows a live progress bar while a command Claude runs uploads or downloads something | macOS only |
+| [upload-progress](plugins/upload-progress) | Shows a live progress bar while a command Claude runs uploads or downloads something, with Pause, Cancel and Stop all | macOS only |
 
 ## Install
 

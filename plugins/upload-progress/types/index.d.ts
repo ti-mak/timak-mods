@@ -15,11 +15,16 @@ export type Transfer = {
   size: number
   /** Bytes a second over the last few seconds; 0 while unknown. */
   speed: number
-  phase: 'moving' | 'finished' | 'stopped'
+  phase: 'moving' | 'paused' | 'finished' | 'stopped' | 'cancelled'
+  /** The shell Claude runs the whole command in; 0 when Claude did not start it. */
+  root: number
 }
+
+/** A Cancel or Stop all pressed once, waiting for the second press. */
+export type Asking = { pid: number; what: 'cancel' | 'stop' } | null
 
 declare module 'claude-code' {
   interface PluginState {
-    'upload-progress': { transfers: Transfer[] }
+    'upload-progress': { transfers: Transfer[]; asking: Asking }
   }
 }
