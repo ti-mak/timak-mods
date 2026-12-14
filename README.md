@@ -5,7 +5,7 @@ Timak's own Claude Code mods, kept as a local plugin marketplace.
 | Mod | What it does |
 | --- | --- |
 | [auto-resume](plugins/auto-resume) | When a Claude Code chat stops at the usage limit, it carries on by itself once the limit resets. |
-| [upload-progress](plugins/upload-progress) | Shows a live progress bar above the message box while files upload to a GitHub release. |
+| [upload-progress](plugins/upload-progress) | Shows a live progress bar above the message box while a command Claude runs uploads or downloads something. |
 
 ## Install on this Mac
 

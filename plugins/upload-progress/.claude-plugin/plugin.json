@@ -1,6 +1,6 @@
 {
   "name": "upload-progress",
-  "version": "0.1.0",
-  "description": "A live progress bar above the prompt while files upload to a GitHub release (macOS)",
+  "version": "0.2.0",
+  "description": "A live progress bar above the prompt while a command Claude runs uploads or downloads something (macOS)",
   "types": "./types/index.d.ts"
 }
