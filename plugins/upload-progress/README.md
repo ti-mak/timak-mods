@@ -4,6 +4,16 @@ Shows a live progress bar above the message box in Claude Code while a command C
 
 Install: `claude plugin install upload-progress@timak-mods --scope user` (see the repo's README)
 
+## Several at once
+
+Two or more transfers share one line, so they don't pile up over the chat: how many there are, their combined speed down (↓) and up (↑), and how many are paused, finished or stopped.
+
+- **Show all** opens every transfer with its own bar and buttons. **Show less** goes back to the one line.
+- **Hide** clears the bars away. A short note under the message box says how many are hidden.
+- **Type `/transfers`** to bring them back. While bars are showing, `/transfers` hides them, a single one too.
+
+This only changes what you see: the transfers carry on. Once everything running has ended, the next transfer shows as usual, so you can't lose the bars for good.
+
 ## The buttons
 
 - **Pause** freezes the transfer and **Resume** lets it carry on from the same point. After a long pause (several minutes) the site at the other end may drop the connection, and a command with a time limit still runs out of time.
