@@ -1,6 +1,6 @@
 import { expect, mock, test } from 'claude-code/testing'
 
-import { describe as read } from '../hooks/register'
+import { describe as read, sum } from '../hooks/register'
 import type { Transfer } from '../types'
 
 const BAND = {
@@ -18,7 +18,7 @@ const down: Transfer = { ...up, direction: 'down', name: 'big.iso', place: 'exam
 
 test('what the bar says for each state', async ($, on) => {
   let shown: Transfer[] = []
-  on('state.get', () => ({ value: { value: shown, version: 1 } }))
+  on('state.get', (_: unknown, e: any, next: any) => (e.key === 'transfers' ? { value: { value: shown, version: 1 } } : next(e)))
   const text = async (list: Transfer[]) => {
     shown = list
     const ui = await $.ui.mount(BAND as never)
@@ -71,6 +71,7 @@ const follow = async ($: never, on: never, run: Run) => {
   const told: string[] = []
   hook('ui.render', (_: unknown, e: unknown, next: (e: unknown) => unknown) => next(e)) // the engine's own empty band
   hook('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
+  hook('command.register', () => ({ value: { command: 'transfers' } }))
   hook('process.run', (_: unknown, e: { argv: string[] }) => {
     const script = e.argv[2] ?? ''
     let stdout = ''
@@ -210,4 +211,65 @@ test('Stop all ends the whole command, and is offered only for a command Claude 
   expect(acts[0]?.slice(0, 2)).toEqual(['end', '8'])
   expect(acts[0]?.[3]).toBe('5')
   expect(told[0]).toMatch(/pressed Stop all/)
+})
+
+test('the one line adds up what is moving', async () => {
+  const big = { ...up, speed: 1_200_000 }
+  expect(sum([{ ...down, speed: 4_000_000 }, { ...down, speed: 2_400_000 }, big, { ...down, phase: 'paused', speed: 0 }])).toBe('4 transfers · ↓ 6.4 MB/s · ↑ 1.2 MB/s · 1 paused')
+  expect(sum([big, { ...down, phase: 'stopped' }])).toBe('2 transfers · ↑ 1.2 MB/s · 1 stopped')
+})
+
+test('several become one line that opens, closes, hides and comes back, and nothing is sent to the transfers', async ($, on) => {
+  const engine = $ as any
+  const run: Run = { list: '' }
+  const { clock, acts, told } = await follow($ as never, on as never, run)
+  let sent = 0
+  const go = async (pids: number[]) => {
+    sent += 5_150_000
+    run.list = pids.map(p => `${p}\t1\t${sent}\t900\tS\t5\tgit clone https://github.com/a/r${p}\n`).join('')
+    await clock.advance(1500)
+  }
+  const look = async (press?: string) => {
+    let ui = await engine.ui.mount(BAND)
+    if (press) { await ui.press({ key: press }); await ui.unmount(); ui = await engine.ui.mount(BAND) }
+    const line = (await ui.find({ type: 'Text', text: /^\d+ transfers/ }))?.text
+    const show = (await ui.find({ type: 'Button', key: 'show' }))?.text
+    const bars: boolean[] = []
+    for (const p of [21, 22, 23, 24, 25, 26]) bars.push(Boolean(await ui.find({ type: 'Button', key: `pause-${p}` })))
+    await ui.unmount()
+    return { line, show, bars: bars.filter(Boolean).length }
+  }
+  const command = () => engine.command.run({ command: 'transfers', args: '' })
+
+  await go([21]); await go([21])
+  expect(await look()).toEqual({ line: undefined, show: undefined, bars: 1 }) // one alone is as it always was
+  const six = [21, 22, 23, 24, 25, 26]
+  await go(six); await go(six)
+  const short = await look()
+  expect(short.line).toMatch(/^6 transfers · ↓ /)
+  expect(short.bars).toBe(0)
+  expect((await look('more')).bars).toBe(6)
+  await go(six)
+  expect((await look()).bars).toBe(6) // stays open while they move
+  expect((await look('more')).bars).toBe(0)
+  expect(await look('hide')).toEqual({ line: undefined, show: 'Show 6 transfers', bars: 0 })
+  await go(six)
+  expect((await look()).line).toBe(undefined) // stays hidden while they move
+  const back = await look('show')
+  expect(back.line).toMatch(/^6 transfers/)
+  expect(back.show).toBe(undefined)
+  await command()
+  expect((await look()).show).toBe('Show 6 transfers')
+  await command()
+  expect((await look()).line).toMatch(/^6 transfers/)
+  await command()
+  expect((await look()).line).toBe(undefined)
+  run.list = ''
+  await clock.advance(1500)
+  await clock.advance(30000)
+  expect((await look()).show).toBe(undefined)
+  await go([31, 32]); await go([31, 32])
+  expect((await look()).line).toMatch(/^2 transfers/) // the next ones are seen again
+  expect(acts).toEqual([])
+  expect(told).toEqual([])
 })

@@ -5,10 +5,11 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { Asking, Transfer } from '../types'
+import type { Asking, Transfer, View } from '../types'
 
 const transfers = atom({ plugin: 'upload-progress', key: 'transfers' } as const, [])
 const asking = atom({ plugin: 'upload-progress', key: 'asking' } as const, null as Asking)
+const view = atom({ plugin: 'upload-progress', key: 'view' } as const, 'short' as View)
 
 const POLL_MS = 1500
 const KEEP_FINISHED_MS = 20000
@@ -17,7 +18,25 @@ const IDLE_MS = 12000 // a command that moves nothing for this long has gone on 
 const OVERHEAD = 1.03 // measured: what goes over the network is about 3% more than the file
 const SHOW_FROM = 500_000 // less than this is a web request, not a transfer
 const SHOW_OTHER_FROM = 3_000_000 // the same for programs this file does not know
-const MOST_BARS = 4
+
+// What several transfers come to, in one line: "3 transfers · ↓ 6.4 MB/s · ↑ 1.2 MB/s · 1 paused".
+export const sum = (list: readonly Transfer[]) => {
+  const speed = (direction: Transfer['direction']) => list.reduce((all, t) => all + (t.phase === 'moving' && t.direction === direction ? t.speed : 0), 0)
+  const [down, up] = [speed('down'), speed('up')]
+  const count = (phase: Transfer['phase']) => list.filter(t => t.phase === phase).length
+  return [
+    `${list.length} ${list.length === 1 ? 'transfer' : 'transfers'}`,
+    down > 1000 ? `↓ ${mb(down)}/s` : '',
+    up > 1000 ? `↑ ${mb(up)}/s` : '',
+    ...(['paused', 'finished', 'stopped', 'cancelled'] as const).map(phase => (count(phase) ? `${count(phase)} ${phase}` : '')),
+  ].filter(Boolean).join(' · ')
+}
+
+// The button that is left while the bars are hidden.
+const wayBack = (list: readonly Transfer[]) => {
+  const stopped = list.filter(t => t.phase === 'stopped').length
+  return `Show ${list.length} ${list.length === 1 ? 'transfer' : 'transfers'}${stopped ? ` (${stopped} stopped)` : ''}`
+}
 
 // Every process under a command Claude runs (its shells start from ~/.claude/shell-snapshots), every gh
 // release upload, and the pids given: pid, parent, bytes in, bytes out, state (T: frozen), the shell Claude
@@ -161,6 +180,12 @@ export const register: Register = on => {
     const started = await next(e)
     await update($, transfers, () => []) // nothing left over from before a reload
     await update($, asking, () => null)
+    await update($, view, () => 'short')
+    try {
+      await $.command.register({ name: 'transfers', description: 'Hide the upload and download bars, or bring them back', immediate: true })
+    } catch {
+      // Another command has the name: the bars still work, and come back by themselves for the next transfers.
+    }
 
     const sh = async (script: string, ...args: string[]) => (await $.process.run(['/bin/sh', '-c', script, 'sh', ...args])).stdout
     const lines = (text: string) => text.split('\n').filter(Boolean)
@@ -296,7 +321,11 @@ export const register: Register = on => {
         }
         const shown = [...tracked.values()].filter(t => isShown(t, now)).map(t => t.transfer)
         const before = await read($, transfers)
-        if (JSON.stringify(shown) !== JSON.stringify(before)) await update($, transfers, () => shown)
+        if (JSON.stringify(shown) !== JSON.stringify(before)) {
+          await update($, transfers, () => shown)
+          // Hiding, and Show all, last until everything running has ended: the next transfer is seen again.
+          if (shown.length === 0) await update($, view, () => 'short')
+        }
       } catch {
         // Not a Mac, or a tool is missing: no bar.
       } finally {
@@ -315,11 +344,28 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // Only what is drawn changes here; the transfers know nothing of it.
+  on('command.run', { command: 'transfers' }, async $ => {
+    const list = await read($, transfers)
+    if (list.length === 0) return { text: 'Nothing is uploading or downloading right now.' }
+    const isHidden = (await read($, view)) === 'hidden'
+    await update($, asking, () => null)
+    await update($, view, () => (isHidden ? 'short' : 'hidden'))
+    return { text: isHidden ? 'The transfer bars are back.' : 'The transfer bars are hidden; the transfers carry on. Press Show, or type /transfers again, to bring them back.' }
+  })
+
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const list = await read($, transfers)
     if (e.props.hasSurvey || list.length === 0) return next(e)
+    const how = await read($, view)
     const { Box, Button, Progress, Text } = $.ui.resolve(e)
-    const more = list.length - MOST_BARS
+    if (how === 'hidden') {
+      return (
+        <Box flexDirection="row" justifyContent="flex-end">
+          <Button key="show" dimColor onPress={() => update($, view, () => 'short')}>{wayBack(list)}</Button>
+        </Box>
+      )
+    }
     const asked = await read($, asking)
 
     const act = async (t: Transfer, action: 'pause' | 'resume' | 'end', root = 0) => {
@@ -364,9 +410,25 @@ export const register: Register = on => {
       )
     }
 
+    const isMany = list.length > 1
+    // A question waiting for its answer goes with the bar it is under.
+    const show = async (to: View) => {
+      await update($, asking, () => null)
+      await update($, view, () => to)
+    }
+
     return (
-      <Box flexDirection="column">
-        {list.slice(0, MOST_BARS).map(t => {
+      <Box flexDirection="column" gap={how === 'all' && isMany ? 1 : 0}>
+        {isMany ? (
+          <Box flexDirection="row" gap={1} justifyContent="space-between">
+            <Text>{sum(list)}</Text>
+            <Box flexDirection="row" gap={1}>
+              <Button key="more" onPress={() => show(how === 'all' ? 'short' : 'all')}>{how === 'all' ? 'Show less' : 'Show all'}</Button>
+              <Button key="hide" onPress={() => show('hidden')}>Hide</Button>
+            </Box>
+          </Box>
+        ) : null}
+        {(isMany && how !== 'all' ? [] : list).map(t => {
           const isUp = t.direction === 'up'
           const which = t.count > 1 ? ` (file ${t.index} of ${t.count})` : ''
           const place = t.place && t.place !== t.name ? ` ${isUp ? 'to' : 'from'} ${t.place}` : ''
@@ -392,7 +454,6 @@ export const register: Register = on => {
           ].filter(Boolean).join(' · ')
           return <Box flexDirection="column"><Progress label={label} value={done} max={t.size} valueText={detail} />{buttons(t)}</Box>
         })}
-        {more > 0 ? <Text dimColor>and {more} more</Text> : null}
       </Box>
     )
   })

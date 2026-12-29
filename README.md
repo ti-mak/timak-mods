@@ -5,7 +5,7 @@ Small add-ons ("mods") for Claude Code that fix things that kept interrupting my
 | Mod | What it does | Works on |
 | --- | --- | --- |
 | [auto-resume](plugins/auto-resume) | When a chat stops at the usage limit, it carries on by itself once the limit resets | Claude Code chats |
-| [upload-progress](plugins/upload-progress) | Shows a live progress bar while a command Claude runs uploads or downloads something, with Pause, Cancel and Stop all | macOS only |
+| [upload-progress](plugins/upload-progress) | Shows a live progress bar while a command Claude runs uploads or downloads something, with Pause, Cancel and Stop all. Several at once share one line you can open or hide | macOS only |
 
 ## Install
 
@@ -53,6 +53,7 @@ Start a new chat afterwards.
 **upload-progress**
 - Covers `curl`, `wget`, `git`, `npm`, `pip`, `brew`, `gh`, `rsync`, `scp` and your own scripts.
 - Shows a percentage when the full size can be known, and a moving bar with the MB so far when it can't.
+- Two or more at once become one line with **Show all** and **Hide**. Hiding leaves a small button that brings them back; `/transfers` does the same.
 - Saves nothing. To find a download's size it may ask the same site once, or GitHub through `gh`. It skips that when the command carries a sign-in or a header.
 
 Each mod's own README has the full details.

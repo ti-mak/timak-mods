@@ -23,8 +23,11 @@ export type Transfer = {
 /** A Cancel or Stop all pressed once, waiting for the second press. */
 export type Asking = { pid: number; what: 'cancel' | 'stop' } | null
 
+/** How several transfers are drawn: one line, every bar, or nothing. */
+export type View = 'short' | 'all' | 'hidden'
+
 declare module 'claude-code' {
   interface PluginState {
-    'upload-progress': { transfers: Transfer[]; asking: Asking }
+    'upload-progress': { transfers: Transfer[]; asking: Asking; view: View }
   }
 }
