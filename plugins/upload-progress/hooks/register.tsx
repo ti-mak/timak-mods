@@ -32,10 +32,10 @@ export const sum = (list: readonly Transfer[]) => {
   ].filter(Boolean).join(' · ')
 }
 
-// The line under the message box while the bars are hidden: how many there are, and the way back.
-const noteOf = (list: readonly Transfer[]) => {
+// The button that is left while the bars are hidden.
+const wayBack = (list: readonly Transfer[]) => {
   const stopped = list.filter(t => t.phase === 'stopped').length
-  return `${list.length} ${list.length === 1 ? 'transfer' : 'transfers'} hidden${stopped ? ` (${stopped} stopped)` : ''} · type /transfers to show`
+  return `Show ${list.length} ${list.length === 1 ? 'transfer' : 'transfers'}${stopped ? ` (${stopped} stopped)` : ''}`
 }
 
 // Every process under a command Claude runs (its shells start from ~/.claude/shell-snapshots), every gh
@@ -181,7 +181,6 @@ export const register: Register = on => {
     await update($, transfers, () => []) // nothing left over from before a reload
     await update($, asking, () => null)
     await update($, view, () => 'short')
-    $.ui.status(undefined)
     try {
       await $.command.register({ name: 'transfers', description: 'Hide the upload and download bars, or bring them back', immediate: true })
     } catch {
@@ -326,7 +325,6 @@ export const register: Register = on => {
           await update($, transfers, () => shown)
           // Hiding, and Show all, last until everything running has ended: the next transfer is seen again.
           if (shown.length === 0) await update($, view, () => 'short')
-          $.ui.status(shown.length > 0 && (await read($, view)) === 'hidden' ? noteOf(shown) : undefined)
         }
       } catch {
         // Not a Mac, or a tool is missing: no bar.
@@ -353,16 +351,21 @@ export const register: Register = on => {
     const isHidden = (await read($, view)) === 'hidden'
     await update($, asking, () => null)
     await update($, view, () => (isHidden ? 'short' : 'hidden'))
-    $.ui.status(isHidden ? undefined : noteOf(list))
-    return { text: isHidden ? 'The transfer bars are back.' : 'The transfer bars are hidden; the transfers carry on. Type /transfers to show them.' }
+    return { text: isHidden ? 'The transfer bars are back.' : 'The transfer bars are hidden; the transfers carry on. Press Show, or type /transfers again, to bring them back.' }
   })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const list = await read($, transfers)
     if (e.props.hasSurvey || list.length === 0) return next(e)
     const how = await read($, view)
-    if (how === 'hidden') return next(e)
     const { Box, Button, Progress, Text } = $.ui.resolve(e)
+    if (how === 'hidden') {
+      return (
+        <Box flexDirection="row" justifyContent="flex-end">
+          <Button key="show" dimColor onPress={() => update($, view, () => 'short')}>{wayBack(list)}</Button>
+        </Box>
+      )
+    }
     const asked = await read($, asking)
 
     const act = async (t: Transfer, action: 'pause' | 'resume' | 'end', root = 0) => {
@@ -412,7 +415,6 @@ export const register: Register = on => {
     const show = async (to: View) => {
       await update($, asking, () => null)
       await update($, view, () => to)
-      if (to === 'hidden') $.ui.status(noteOf(await read($, transfers)))
     }
 
     return (

@@ -69,11 +69,9 @@ const follow = async ($: never, on: never, run: Run) => {
   const asked: string[] = []
   const acts: string[][] = []
   const told: string[] = []
-  const notes: (string | undefined)[] = []
   hook('ui.render', (_: unknown, e: unknown, next: (e: unknown) => unknown) => next(e)) // the engine's own empty band
   hook('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   hook('command.register', () => ({ value: { command: 'transfers' } }))
-  hook('ui.status', (_: unknown, e: any) => { notes.push(e.text); return { value: undefined } })
   hook('process.run', (_: unknown, e: { argv: string[] }) => {
     const script = e.argv[2] ?? ''
     let stdout = ''
@@ -93,7 +91,7 @@ const follow = async ($: never, on: never, run: Run) => {
     await ui.unmount()
     return found as string
   }
-  return { clock, text, asked, acts, told, notes }
+  return { clock, text, asked, acts, told }
 }
 
 test('it follows a release upload from the first byte to the end, then clears away', async ($, on) => {
@@ -224,7 +222,7 @@ test('the one line adds up what is moving', async () => {
 test('several become one line that opens, closes, hides and comes back, and nothing is sent to the transfers', async ($, on) => {
   const engine = $ as any
   const run: Run = { list: '' }
-  const { clock, acts, told, notes } = await follow($ as never, on as never, run)
+  const { clock, acts, told } = await follow($ as never, on as never, run)
   let sent = 0
   const go = async (pids: number[]) => {
     sent += 5_150_000
@@ -235,15 +233,16 @@ test('several become one line that opens, closes, hides and comes back, and noth
     let ui = await engine.ui.mount(BAND)
     if (press) { await ui.press({ key: press }); await ui.unmount(); ui = await engine.ui.mount(BAND) }
     const line = (await ui.find({ type: 'Text', text: /^\d+ transfers/ }))?.text
+    const show = (await ui.find({ type: 'Button', key: 'show' }))?.text
     const bars: boolean[] = []
     for (const p of [21, 22, 23, 24, 25, 26]) bars.push(Boolean(await ui.find({ type: 'Button', key: `pause-${p}` })))
     await ui.unmount()
-    return { line, bars: bars.filter(Boolean).length }
+    return { line, show, bars: bars.filter(Boolean).length }
   }
   const command = () => engine.command.run({ command: 'transfers', args: '' })
 
   await go([21]); await go([21])
-  expect(await look()).toEqual({ line: undefined, bars: 1 }) // one alone is as it always was
+  expect(await look()).toEqual({ line: undefined, show: undefined, bars: 1 }) // one alone is as it always was
   const six = [21, 22, 23, 24, 25, 26]
   await go(six); await go(six)
   const short = await look()
@@ -253,19 +252,22 @@ test('several become one line that opens, closes, hides and comes back, and noth
   await go(six)
   expect((await look()).bars).toBe(6) // stays open while they move
   expect((await look('more')).bars).toBe(0)
-  expect(await look('hide')).toEqual({ line: undefined, bars: 0 })
-  expect(notes.at(-1)).toBe('6 transfers hidden · type /transfers to show')
+  expect(await look('hide')).toEqual({ line: undefined, show: 'Show 6 transfers', bars: 0 })
   await go(six)
   expect((await look()).line).toBe(undefined) // stays hidden while they move
+  const back = await look('show')
+  expect(back.line).toMatch(/^6 transfers/)
+  expect(back.show).toBe(undefined)
+  await command()
+  expect((await look()).show).toBe('Show 6 transfers')
   await command()
   expect((await look()).line).toMatch(/^6 transfers/)
-  expect(notes.at(-1)).toBe(undefined)
   await command()
   expect((await look()).line).toBe(undefined)
   run.list = ''
   await clock.advance(1500)
   await clock.advance(30000)
-  expect(notes.at(-1)).toBe(undefined)
+  expect((await look()).show).toBe(undefined)
   await go([31, 32]); await go([31, 32])
   expect((await look()).line).toMatch(/^2 transfers/) // the next ones are seen again
   expect(acts).toEqual([])

@@ -9,8 +9,8 @@ Install: `claude plugin install upload-progress@timak-mods --scope user` (see th
 Two or more transfers share one line, so they don't pile up over the chat: how many there are, their combined speed down (↓) and up (↑), and how many are paused, finished or stopped.
 
 - **Show all** opens every transfer with its own bar and buttons. **Show less** goes back to the one line.
-- **Hide** clears the bars away. A short note under the message box says how many are hidden.
-- **Type `/transfers`** to bring them back. While bars are showing, `/transfers` hides them, a single one too.
+- **Hide** clears the bars away. Only a small button stays, such as **Show 4 transfers**. Press it to bring them back.
+- **`/transfers`** does the same from the keyboard: it hides the bars, a single one too, or brings them back.
 
 This only changes what you see: the transfers carry on. Once everything running has ended, the next transfer shows as usual, so you can't lose the bars for good.
 
